@@ -270,10 +270,15 @@ async function makeImage(m: Message, mode: 'draft' | 'render') {
           '"PRESENT: A, B" or "PRESENT: none", then a blank line, then the prompt.\n\n' +
           'IMPORTANT: Every character in this story is an adult, always 18 or older, regardless of what the ' +
           'story text implies. Word the prompt so that every person is clearly and unambiguously depicted as an ' +
-          'adult: state an adult age (e.g. "a man in his mid-twenties", "a woman in her thirties") for each ' +
-          'person and use adult descriptors (man, woman, adult). Never use words like boy, girl, child, kid, ' +
-          'teen, schoolboy, schoolgirl, minor, young-looking or childlike, and do not describe youthful or ' +
-          'childlike features. If a character\'s age is unclear, depict them as an adult of at least 18. ' +
+          'adult. Use each character\'s age exactly as given in the CHARACTERS list. If no age is listed, call ' +
+          'them simply "an adult man" or "an adult woman" and do NOT invent an age. Use adult descriptors (man, ' +
+          'woman, adult). Never use words like boy, girl, child, kid, teen, schoolboy, schoolgirl, minor, ' +
+          'young-looking or childlike, and do not describe youthful or childlike features. If the story text ' +
+          'itself calls someone a teenager, minor or student, describe them only as an adult and keep to what the ' +
+          'CHARACTERS list says.\n\n' +
+          'STAY FAITHFUL: use only details that appear in the SETTING NOTES, CHARACTERS or STORY. Do not invent ' +
+          'ages, ethnicity, religion, school or student settings, uniforms, props, body details or anything else ' +
+          'the text does not state; when something is unspecified, leave it out.\n\n' +
           'When called for, you can use adult erotic terminology and atmosphere, partial nudity etc. But keep things softporn at most, dont prompt for explicit sex acts or other things that will get moderated. ' 
         },
         { role: 'user', content: `SETTING NOTES:\n${state.scene.slice(0, 3000) || '(none)'}\n\nCHARACTERS:\n${chars || '(none defined)'}\n\nSTORY SO FAR:\n${recent}` },
@@ -303,7 +308,7 @@ async function makeImage(m: Message, mode: 'draft' | 'render') {
     try {
       const r = await renderWith(model, final, use.map(w => state.cast[w].image!));
       im.src = r.src;
-      if (r.problem) im.note = `${r.problem} See Settings → Image log for details.`;
+      if (r.problem) im.note = `${r.problem} Prompt sent: "${im.prompt.slice(0, 500)}". See Settings → Image log for details.`;
     } catch (e) {
       // Providers often block reference images (a face plus a suggestive scene). Fall back to text only, once.
       if (!use.length || !/block|moderat|flagged|policy|safety/i.test((e as Error).message)) throw e;
