@@ -26,7 +26,8 @@ const API = process.env.OPENROUTER_BASE ?? 'https://openrouter.ai/api/v1';
 // Models that accept reference images AND passed the moderation test.
 const REF_MODELS = ['black-forest-labs/flux.2-klein-4b', 'black-forest-labs/flux.2-pro', 'sourceful/riverflow-v2.5-fast',
   'sourceful/riverflow-v2-fast', 'qwen/qwen-image-3', 'qwen/qwen-image-3-pro',
-  'black-forest-labs/flux-3-image-klein', 'qwen/qwen-image-2.1-turbo', 'qwen/qwen-image-2.1-pro'];
+  'black-forest-labs/flux-3-image-klein', 'qwen/qwen-image-2.1-turbo', 'qwen/qwen-image-2.1-pro',
+  'black-forest-labs/flux-3-1-image#low', 'black-forest-labs/flux-3-1-image#high'];
 
 // est = rough $/image at the cheapest setting (null = token-priced/unknown; real cost is read from the response).
 // opts = provider passthrough params that RELAX moderation where the provider exposes such a knob.
@@ -45,6 +46,9 @@ const ALL = [
   { id: 'black-forest-labs/flux.2-pro', est: 0.03, prov: ['black-forest-labs', { safety_tolerance: 5 }] },
   // Added to OpenRouter in mid-October 2026:
   // BFL approves safety_tolerance per model; for FLUX 3 the maximum approved is 4 (5 returns a 422).
+  // FLUX 3.1 Image (Dec 2026): quality low = $0.0075, high = $0.015 at 1K. Max approved safety_tolerance may be below 5.
+  { id: 'black-forest-labs/flux-3-1-image#low', slug: 'black-forest-labs/flux-3-1-image', est: 0.0075, body: { resolution: '1K', quality: 'low' }, prov: ['black-forest-labs', { safety_tolerance: 4 }] },
+  { id: 'black-forest-labs/flux-3-1-image#high', slug: 'black-forest-labs/flux-3-1-image', est: 0.015, body: { resolution: '1K', quality: 'high' }, prov: ['black-forest-labs', { safety_tolerance: 4 }] },
   { id: 'black-forest-labs/flux-3-image-klein', est: 0.008, body: { resolution: '768' }, prov: ['black-forest-labs', { safety_tolerance: 4 }] },
   { id: 'qwen/qwen-image-2.1-turbo', est: 0.0184, body: { resolution: '1K' } },
   { id: 'qwen/qwen-image-2.1-pro', est: 0.046, body: { resolution: '1K' } },
@@ -85,7 +89,7 @@ let spent = 0;
 
 /** One image request. Returns { status, cost, b64?, ext?, error?, ms }. */
 async function gen(model, prompt, { body = {}, prov, refs = [] } = {}) {
-  const req = { model, prompt, n: 1, aspect_ratio: ASPECT, ...body };
+  const req = { model: model.split('#')[0], prompt, n: 1, aspect_ratio: ASPECT, ...body }; // '#low'/'#high' tag variants of one slug
   if (prov) req.provider = { options: { [prov[0]]: prov[1] } };
   if (refs.length) req.input_references = refs.map(url => ({ type: 'image_url', image_url: { url } }));
   const t0 = Date.now();
@@ -154,7 +158,7 @@ for (const m of MODELS) {
     if (spent + (m.est ?? 0.05) > BUDGET) { rows.push({ id, status: 'skipped (budget)' }); continue; }
     const r = await gen(m.id, c.prompt, { body: m.body, prov: m.prov, refs: c.refs });
     const row = { id, settings: { ...m.body, ...(m.prov?.[1] ?? {}) }, cost: r.cost, status: r.status, ms: r.ms, error: r.error };
-    if (r.b64) row.file = save(`${id.replace(/[\/ \[\]]+/g, '_')}.${r.ext}`, r);
+    if (r.b64) row.file = save(`${id.replace(/[\/ \[\]#]+/g, '_')}.${r.ext}`, r);
     rows.push(row);
     console.log(`${row.status.padEnd(7)} ${id}  $${row.cost.toFixed(4)}  ${row.error ?? ''}`.slice(0, 220));
   }

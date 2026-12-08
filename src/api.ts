@@ -76,8 +76,9 @@ export async function generateImage(
   const res = await fetch(`${BASE}/images`, {
     method: 'POST', headers: headers(key),
     body: JSON.stringify({
-      model, prompt, n: 1, aspect_ratio: aspect,
+      model: info?.slug ?? model, prompt, n: 1, aspect_ratio: aspect,
       ...(info?.resolution && { resolution: info.resolution }),
+      ...(info?.quality && { quality: info.quality }),
       ...(prov && { provider: { options: { [prov[0]]: prov[1] } } }),
       ...(refs.length && { input_references: refs.map(url => ({ type: 'image_url', image_url: { url } })) }),
     }),
