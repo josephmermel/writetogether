@@ -17,6 +17,7 @@ export interface Message {
 
 export interface Settings {
   apiKey: string;
+  veniceKey: string;        // only needed for Venice image models
   chatModel: string;
   promptModel: string;      // drafts image prompts; defaults to chat model if empty
   imageModel: string;
@@ -61,6 +62,7 @@ export const defaults: State = {
   builder: { thread: [], selected: [], detail: {} },
   settings: {
     apiKey: '',
+    veniceKey: '',
     chatModel: DEFAULT_CHAT_MODEL,
     promptModel: DEFAULT_PROMPT_MODEL,
     imageModel: DEFAULT_IMAGE_MODEL,

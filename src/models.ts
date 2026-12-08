@@ -4,6 +4,10 @@ export interface ImageModel {
   id: string;
   /** The real OpenRouter model slug when `id` is a variant key. */
   slug?: string;
+  /** Which service runs the model. Default (absent) is OpenRouter. */
+  provider?: 'venice';
+  /** Venice only: whether the model takes `aspect_ratio` ('ratio') or pixel `width`/`height` ('size'). */
+  sizing?: 'ratio' | 'size';
   /** Quality tier sent as `quality` (FLUX 3.1 prices low and high separately). */
   quality?: 'low' | 'high';
   label: string;
@@ -31,6 +35,14 @@ export const IMAGE_MODELS: ImageModel[] = [
   // Qwen Image 2.1 Turbo: flat $0.0184 at 1K and 2K; reference images are free on OpenRouter. Qwen Image 3 had its
   // references blocked by Alibaba's moderation; 2.1 is untested with references (blocked ones fall back to text-only).
   { id: 'qwen/qwen-image-2.1-turbo', label: 'Qwen Image 2.1 Turbo', price: 0.0184, speed: 'untested', maxRefs: 4, refCost: 0, resolution: '1K' },
+  // Venice (needs a Venice key). Tested with an adult-leaning prompt: none refused, and Chroma, Qwen 2.1 Turbo and
+  // Seedream 5.5 followed the prompt best. Calls send safe_mode:false (unblurred). No reference-image support here,
+  // so these rely on the written character descriptions.
+  { id: 'venice:chroma', slug: 'chroma', provider: 'venice', sizing: 'size', label: 'Chroma (Venice)', price: 0.01, speed: '~8s' },
+  { id: 'venice:qwen-image-2-1-turbo', slug: 'qwen-image-2-1-turbo', provider: 'venice', sizing: 'ratio', label: 'Qwen Image 2.1 Turbo (Venice)', price: 0.02, speed: '~7s' },
+  { id: 'venice:seedream-v5-5', slug: 'seedream-v5-5', provider: 'venice', sizing: 'ratio', label: 'Seedream 5.5 (Venice)', price: 0.0255, speed: '~21s' },
+  { id: 'venice:z-image-turbo', slug: 'z-image-turbo', provider: 'venice', sizing: 'size', label: 'Z-Image Turbo (Venice)', price: 0.01, speed: '~3s' },
+  { id: 'venice:lustify-v8', slug: 'lustify-v8', provider: 'venice', sizing: 'size', label: 'Lustify v8 (Venice, adult-tuned)', price: 0.01, speed: '~5s' },
   { id: 'sourceful/riverflow-v2.5-fast', label: 'Riverflow v2.5 fast', price: 0.022, speed: '~40s', maxRefs: 4, refCost: 0.065 },
   { id: 'sourceful/riverflow-v2-fast', label: 'Riverflow v2 fast', price: 0.02, speed: '~3.5min', maxRefs: 4, refCost: 0.2 },
   // Qwen: Alibaba's moderation blocked requests once reference images were attached, so no maxRefs.
@@ -39,7 +51,7 @@ export const IMAGE_MODELS: ImageModel[] = [
 ];
 
 export const modelInfo = (id: string) => IMAGE_MODELS.find(m => m.id === id);
-export const modelLabel = (m: ImageModel) => `${m.label} — $${m.price.toFixed(m.price < 0.01 ? 4 : 3)} · ${m.speed}`;
+export const modelLabel = (m: ImageModel) => `${m.label} — $${+m.price.toFixed(4)} · ${m.speed}`;
 
 export interface TextModel { id: string; label: string }
 

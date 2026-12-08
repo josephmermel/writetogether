@@ -1,7 +1,7 @@
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import './style.css';
-import { streamChat, completeChat, generateImage, loadReasoningInfo, reasoningFor, type ChatMsg, type Thinking } from './api';
+import { streamChat, completeChat, generateImage, generateVeniceImage, loadReasoningInfo, reasoningFor, type ChatMsg, type Thinking } from './api';
 import { IMAGE_MODELS, TEXT_MODELS, modelLabel, modelInfo } from './models';
 import { downscale, makeAvatar } from './images';
 import { saveTextFile, openTextFile } from './files';
@@ -154,10 +154,26 @@ function send() {
   generate();
 }
 
+/** Why this image model can't be used yet (missing key), or null. */
+function imageKeyProblem(model: string): string | null {
+  const s = state.settings;
+  if (modelInfo(model)?.provider === 'venice') return s.veniceKey ? null : 'Add your Venice API key in Settings to use Venice image models.';
+  return s.apiKey ? null : 'Add your OpenRouter API key in Settings first.';
+}
+
+/** Render with whichever service runs this model. */
+function renderWith(model: string, prompt: string, refs: string[] = []): Promise<string> {
+  const s = state.settings, info = modelInfo(model);
+  if (info?.provider === 'venice') return generateVeniceImage(s.veniceKey, info, prompt, s.aspect);
+  return generateImage(s.apiKey, model, prompt, s.aspect, refs);
+}
+
 /** mode 'draft': LLM drafts a fresh prompt, then renders it. 'render': render the (possibly edited) prompt as-is. */
 async function makeImage(m: Message, mode: 'draft' | 'render') {
   const s = state.settings;
   if (!s.apiKey) { banner = 'Add your OpenRouter API key in Settings first.'; state.settings.sidebar = true; return render(); }
+  const problem = imageKeyProblem(m.image?.model ?? s.imageModel);
+  if (problem) { banner = problem; state.settings.sidebar = true; return render(); }
   banner = '';
   const im = (m.image ??= { prompt: '' });
   im.error = undefined;
@@ -214,12 +230,12 @@ async function makeImage(m: Message, mode: 'draft' | 'render') {
     }
     im.note = undefined;
     try {
-      im.src = await generateImage(s.apiKey, model, final, s.aspect, use.map(w => state.cast[w].image!));
+      im.src = await renderWith(model, final, use.map(w => state.cast[w].image!));
     } catch (e) {
       // Providers often block reference images (a face plus a suggestive scene). Fall back to text only, once.
       if (!use.length || !/block|moderat|flagged|policy|safety/i.test((e as Error).message)) throw e;
       imageBusy.set(m.id, 'References were blocked — retrying without them…'); render();
-      im.src = await generateImage(s.apiKey, model, im.prompt.trim(), s.aspect);
+      im.src = await renderWith(model, im.prompt.trim());
       im.note = 'The model blocked the reference images, so this image was made without them.';
     }
   } catch (e) { im.error = (e as Error).message; }
@@ -623,13 +639,17 @@ async function makePortrait(who: Who) {
   const s = state.settings, c = state.cast[who];
   if (!s.apiKey) { banner = 'Add your OpenRouter API key in Settings first.'; state.settings.sidebar = true; return render(); }
   if (!c.description.trim()) { banner = 'Describe the character first (age, build, hair, clothing…).'; return render(); }
+  const problem = imageKeyProblem(s.imageModel);
+  if (problem) { banner = problem; state.settings.sidebar = true; return render(); }
   banner = '';
   portraitBusy.add(who); render();
   try {
     const prompt = 'Full-body character reference portrait, standing facing the camera in a relaxed neutral pose, ' +
       `head to toe in frame, plain light background, ${PORTRAIT_STYLES[s.portraitStyle] ?? PORTRAIT_STYLES.photo}. ` +
       'An adult over 18: ' + c.description.trim();
-    await setPortrait(who, await generateImage(s.apiKey, s.imageModel, prompt, '3:4'));
+    await setPortrait(who, await (modelInfo(s.imageModel)?.provider === 'venice'
+      ? generateVeniceImage(s.veniceKey, modelInfo(s.imageModel)!, prompt, '3:4')
+      : generateImage(s.apiKey, s.imageModel, prompt, '3:4')));
   } catch (e) { banner = `Portrait failed: ${(e as Error).message}`; }
   portraitBusy.delete(who); render();
 }
@@ -746,6 +766,8 @@ function buildUI() {
       <textarea id="memories" rows="4" placeholder="e.g. Dan hates being rushed. Leo teases when nervous. They met at the gym."></textarea>
       <label>OpenRouter API key</label>
       <input id="apiKey" type="password" autocomplete="off" placeholder="sk-or-…" />
+      <label>Venice API key <small>(optional; for the Venice image models)</small></label>
+      <input id="veniceKey" type="password" autocomplete="off" placeholder="Venice key…" />
       <label>Chat model</label>
       <div id="chatModel" class="picker"></div>
       <label>Thinking <small>(reasoning before replying)</small></label>
@@ -762,7 +784,7 @@ function buildUI() {
         <button id="saveSettings" title="Save API key, models and system instructions to a file">Save settings…</button>
         <button id="loadSettings" title="Load API key, models and system instructions from a file">Load settings…</button>
       </div>
-      <p class="hint">Settings files include your API key in plain text. Keep them private.</p>
+      <p class="hint">Settings files include your API keys in plain text. Keep them private.</p>
     </details>
     <div class="side-actions">
       <button id="export">Export chat</button>
@@ -814,6 +836,7 @@ function buildUI() {
   bind('memories', () => s.memories, v => s.memories = v);
   bind('portraitStyle', () => s.portraitStyle, v => s.portraitStyle = v as typeof s.portraitStyle);
   bind('apiKey', () => s.apiKey, v => s.apiKey = v.trim());
+  bind('veniceKey', () => s.veniceKey, v => s.veniceKey = v.trim());
   const textOpts = TEXT_MODELS.map(m => ({ value: m.id, label: m.label }));
   pickers.chatModel = modelPicker('chatModel', textOpts, () => s.chatModel, v => s.chatModel = v);
   pickers.promptModel = modelPicker('promptModel', [{ value: '', label: 'Same as chat model' }, ...textOpts],
@@ -915,6 +938,7 @@ function buildUI() {
       $<HTMLTextAreaElement>('#systemPrompt').value = state.settings.systemPrompt;
       $<HTMLTextAreaElement>('#memories').value = state.settings.memories;
       $<HTMLInputElement>('#apiKey').value = state.settings.apiKey;
+      $<HTMLInputElement>('#veniceKey').value = state.settings.veniceKey;
       $<HTMLSelectElement>('#aspect').value = state.settings.aspect;
       Object.values(pickers).forEach(p => p.refresh());
       banner = ''; persist(); render();

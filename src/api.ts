@@ -1,4 +1,4 @@
-import { modelInfo } from './models';
+import { modelInfo, type ImageModel } from './models';
 
 const BASE = 'https://openrouter.ai/api/v1';
 
@@ -88,6 +88,34 @@ export async function generateImage(
   if (item?.b64_json) return `data:${item.media_type ?? 'image/png'};base64,${item.b64_json}`;
   if (item?.url) return item.url;
   throw new Error('No image returned (the model may have refused the prompt)');
+}
+
+const VENICE = 'https://api.venice.ai/api/v1';
+const VENICE_SIZES: Record<string, [number, number]> = {
+  '1:1': [1024, 1024], '3:4': [768, 1024], '4:3': [1024, 768], '9:16': [768, 1344], '16:9': [1344, 768],
+};
+
+/** Text-to-image via Venice's native endpoint. `safe_mode: false` asks for unblurred output (adult content is allowed for adults). */
+export async function generateVeniceImage(key: string, info: ImageModel, prompt: string, aspect: string): Promise<string> {
+  const [w, h] = VENICE_SIZES[aspect] ?? VENICE_SIZES['3:4'];
+  const ratio = aspect === '4:3' ? '3:2' : aspect; // aspect-ratio models have no 4:3
+  const res = await fetch(`${VENICE}/image/generate`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: info.slug, prompt, format: 'jpeg', safe_mode: false,
+      ...(info.sizing === 'ratio' ? { aspect_ratio: ratio } : { width: w, height: h }),
+    }),
+  });
+  if (!res.ok) {
+    let detail = '';
+    try { const j = await res.json(); detail = j?.error?.message ?? (typeof j?.error === 'string' ? j.error : j?.message ?? ''); } catch { /* ignore */ }
+    if (res.status === 402) detail ||= 'insufficient balance';
+    throw new Error(`Venice ${res.status}${detail ? `: ${detail}` : ''}`);
+  }
+  const b64 = (await res.json()).images?.[0];
+  if (!b64) throw new Error('Venice returned no image');
+  return `data:image/jpeg;base64,${b64}`;
 }
 
 // ---- Thinking (reasoning) control -------------------------------------------------------------
