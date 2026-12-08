@@ -178,3 +178,10 @@ main.paged #composer { max-width: 1400px; }
 #b-sources.dropping { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 8px; }
 #thinkingTop { width: auto; padding: 2px 4px; font-size: 13px; }
 .toggles .auto span { color: var(--muted); }
+#logbox { margin-top: 8px; }
+#logrows { max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.logrow summary { cursor: pointer; padding: 3px 0; word-break: break-word; }
+.logrow pre { margin: 4px 0 8px; padding: 6px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; font-size: 11px; white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; }
+.badge { display: inline-block; padding: 0 6px; border-radius: 8px; font-size: 11px; font-weight: 600; text-transform: uppercase; background: var(--line); }
+.badge.ok { background: #1f6f3f; color: #fff; } .badge.error { background: #8a2a2a; color: #fff; }
+.badge.blank, .badge.flagged { background: #b57a14; color: #fff; }

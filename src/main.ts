@@ -1,12 +1,12 @@
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import './style.css';
-import { streamChat, completeChat, generateImage, generateVeniceImage, loadReasoningInfo, reasoningFor, keyProblem, type ChatMsg, type Thinking } from './api';
+import { streamChat, completeChat, generateImage, generateVeniceImage, loadReasoningInfo, reasoningFor, keyProblem, type ChatMsg, type Thinking, type CallMeta } from './api';
 import { IMAGE_MODELS, TEXT_MODELS, modelLabel, textLabel, modelInfo } from './models';
-import { downscale, makeAvatar } from './images';
+import { downscale, makeAvatar, analyzeImage } from './images';
 import { saveTextFile, openTextFile } from './files';
 import { initBuilder, renderBuilder, archiveCurrent } from './builder';
-import { load, save, uid, text, defaults, type Message, type State, type Who } from './store';
+import { load, save, logLoad, logSave, uid, text, defaults, type Message, type State, type Who, type LogEntry } from './store';
 
 marked.setOptions({ breaks: true, gfm: true });
 
@@ -164,10 +164,78 @@ function imageKeyProblem(model: string): string | null {
 }
 
 /** Render with whichever service runs this model. */
-function renderWith(model: string, prompt: string, refs: string[] = []): Promise<string> {
+interface Rendered { src: string; problem?: string } // problem: the picture looks filtered or blank
+
+const activityLog: LogEntry[] = [];
+
+function logAdd(e: LogEntry) {
+  activityLog.push(e);
+  if (activityLog.length > 200) activityLog.splice(0, activityLog.length - 200);
+  logSave(activityLog);
+  renderLog();
+}
+
+/** Newest first; each row expands to the full record (prompt, headers, brightness stats, error). */
+function renderLog() {
+  const box = document.getElementById('logrows');
+  if (!box) return;
+  if (!activityLog.length) { box.textContent = 'No image requests yet.'; return; }
+  box.replaceChildren(...[...activityLog].reverse().slice(0, 25).map(e => {
+    const d = document.createElement('details');
+    d.className = 'logrow';
+    const sm = document.createElement('summary');
+    const badge = document.createElement('span');
+    badge.className = `badge ${e.result}`; badge.textContent = e.result;
+    const detail = e.error ? e.error.slice(0, 90) : e.flags ? e.flags : e.image ? `${e.image.w}×${e.image.h}, brightness ${e.image.mean}` : '';
+    sm.append(badge, ` ${new Date(e.t).toLocaleTimeString()} · ${e.kind} · ${e.model} · ${(e.ms / 1000).toFixed(1)}s${detail ? ' · ' + detail : ''}`);
+    const pre = document.createElement('pre');
+    pre.textContent = JSON.stringify(e, null, 1);
+    d.append(sm, pre);
+    return d;
+  }));
+}
+
+// WriteTogether only makes images of adult characters. Prompts that describe someone as a minor or teenager are
+// never sent to an image service (providers block them anyway, and they can put an account at risk).
+const MINOR_TERMS = /\b(teen(s|age|aged|ager|agers)?|under-?age|minors?|child(ren)?|kids?|schoolboys?|schoolgirls?|pre-?teens?|juveniles?|loli(ta)?|shota|(1[0-7]|[1-9])[- ]?(years?[- ]old|yo|y\/o)|ages? (1[0-7]|[1-9]))\b/i;
+
+/** Render with whichever service runs this model, record what came back, and say if the picture looks filtered. */
+async function renderWith(
+  model: string, prompt: string, refs: string[] = [], kind: LogEntry['kind'] = 'image', aspect = state.settings.aspect,
+): Promise<Rendered> {
   const s = state.settings, info = modelInfo(model);
-  if (info?.provider === 'venice') return generateVeniceImage(s.veniceKey, info, prompt, s.aspect);
-  return generateImage(s.apiKey, model, prompt, s.aspect, refs);
+  const meta: CallMeta = {};
+  const entry: LogEntry = { t: new Date().toISOString(), kind, model, aspect, prompt, refs: refs.length, ms: 0, result: 'error' };
+  const t0 = Date.now();
+  const minor = prompt.match(MINOR_TERMS)?.[0];
+  if (minor) {
+    entry.error = `Not sent: the prompt describes a character as "${minor}".`;
+    logAdd(entry);
+    throw new Error(`Not generated: the prompt describes a character as "${minor}". WriteTogether only creates images of adult characters (18+). ` +
+      'Give every character an explicit adult age in the scene and characters, then redraft the image prompt.');
+  }
+  try {
+    const src = info?.provider === 'venice'
+      ? await generateVeniceImage(s.veniceKey, info, prompt, aspect, meta)
+      : await generateImage(s.apiKey, model, prompt, aspect, refs, meta);
+    entry.ms = Date.now() - t0;
+    const stats = await analyzeImage(src);
+    const h = meta.headers ?? {};
+    const flags = [h['x-venice-is-content-violation'] === 'true' && 'content-violation', h['x-venice-is-blurred'] === 'true' && 'blurred']
+      .filter(Boolean).join(', ');
+    Object.assign(entry, { http: meta.status, cost: meta.cost, headers: meta.headers, image: stats, flags: flags || undefined });
+    entry.result = flags ? 'flagged' : stats.blank ? 'blank' : 'ok';
+    logAdd(entry);
+    const problem = flags ? `Venice flagged this image (${flags}).`
+      : stats.blank ? `The provider returned an almost entirely ${stats.mean > 128 ? 'white' : 'black'} image. That usually means the output was filtered, or the render failed.`
+      : undefined;
+    return { src, problem };
+  } catch (e) {
+    entry.ms = Date.now() - t0;
+    Object.assign(entry, { http: meta.status, headers: meta.headers, error: meta.error ?? (e as Error).message });
+    logAdd(entry);
+    throw e;
+  }
 }
 
 /** mode 'draft': LLM drafts a fresh prompt, then renders it. 'render': render the (possibly edited) prompt as-is. */
@@ -233,13 +301,17 @@ async function makeImage(m: Message, mode: 'draft' | 'render') {
     }
     im.note = undefined;
     try {
-      im.src = await renderWith(model, final, use.map(w => state.cast[w].image!));
+      const r = await renderWith(model, final, use.map(w => state.cast[w].image!));
+      im.src = r.src;
+      if (r.problem) im.note = `${r.problem} See Settings → Image log for details.`;
     } catch (e) {
       // Providers often block reference images (a face plus a suggestive scene). Fall back to text only, once.
       if (!use.length || !/block|moderat|flagged|policy|safety/i.test((e as Error).message)) throw e;
       imageBusy.set(m.id, 'References were blocked — retrying without them…'); render();
-      im.src = await renderWith(model, im.prompt.trim());
-      im.note = 'The model blocked the reference images, so this image was made without them.';
+      const r = await renderWith(model, im.prompt.trim());
+      im.src = r.src;
+      im.note = 'The model blocked the reference images, so this image was made without them.' +
+        (r.problem ? ` ${r.problem} See Settings → Image log for details.` : '');
     }
   } catch (e) { im.error = (e as Error).message; }
   imageBusy.delete(m.id); persist(); render();
@@ -649,9 +721,9 @@ async function makePortrait(who: Who) {
     const prompt = 'Full-body character reference portrait, standing facing the camera in a relaxed neutral pose, ' +
       `head to toe in frame, plain light background, ${PORTRAIT_STYLES[s.portraitStyle] ?? PORTRAIT_STYLES.photo}. ` +
       'An adult over 18: ' + c.description.trim();
-    await setPortrait(who, await (modelInfo(s.imageModel)?.provider === 'venice'
-      ? generateVeniceImage(s.veniceKey, modelInfo(s.imageModel)!, prompt, '3:4')
-      : generateImage(s.apiKey, s.imageModel, prompt, '3:4')));
+    const r = await renderWith(s.imageModel, prompt, [], 'portrait', '3:4');
+    if (r.problem) throw new Error(`${r.problem} Nothing was saved.`);
+    await setPortrait(who, r.src);
   } catch (e) { banner = `Portrait failed: ${(e as Error).message}`; }
   portraitBusy.delete(who); render();
 }
@@ -781,12 +853,21 @@ function buildUI() {
       <div id="imageModel" class="picker"></div>
       <label>Image aspect ratio</label>
       <select id="aspect"><option>1:1</option><option>3:4</option><option>4:3</option><option>16:9</option><option>9:16</option></select>
-      <p class="hint">Your key is stored only in this browser and sent only to openrouter.ai.</p>
+      <p class="hint">Your keys are stored only in this browser and sent only to the matching service (openrouter.ai or venice.ai).</p>
       <div class="side-actions">
         <button id="saveSettings" title="Save API key, models and system instructions to a file">Save settings…</button>
         <button id="loadSettings" title="Load API key, models and system instructions from a file">Load settings…</button>
       </div>
       <p class="hint">Settings files include your API keys in plain text. Keep them private.</p>
+      <details id="logbox">
+        <summary>Image log <small>(diagnostics)</small></summary>
+        <p class="hint">Every image request this browser makes: model, result (ok, blank, flagged or error), what the provider answered, and how bright the picture is. Kept in this browser only. Prompts are included.</p>
+        <div id="logrows"></div>
+        <div class="side-actions">
+          <button id="logDl">Download log</button>
+          <button id="logClear">Clear</button>
+        </div>
+      </details>
     </details>
     <div class="side-actions">
       <button id="export">Export chat</button>
@@ -884,6 +965,13 @@ function buildUI() {
     const k = e as KeyboardEvent;
     if (k.key === 'Enter' && !k.shiftKey && !k.isComposing) { k.preventDefault(); if (!streamingId) send(); }
   });
+  $('#logDl').addEventListener('click', () => {
+    saveTextFile('writetogether-image-log.json', JSON.stringify(activityLog, null, 1)).catch(err => { banner = `Download failed: ${(err as Error).message}`; render(); });
+  });
+  $('#logClear').addEventListener('click', () => {
+    if (!activityLog.length || !confirm('Clear the image log?')) return;
+    activityLog.length = 0; logSave(activityLog); renderLog();
+  });
   $('#clear').addEventListener('click', async () => {
     const had = state.messages.length > 0;
     if (!confirm('Start a new chat? ' + (had ? 'The current chat is saved to your Builder library first. ' : '') +
@@ -956,9 +1044,11 @@ function toast(msg: string) {
   (toast as unknown as { h?: number }).h = window.setTimeout(() => { t!.hidden = true; }, 3500);
 }
 
-load().then(s => {
+load().then(async s => {
   state = s;
+  activityLog.push(...(await logLoad()));
   buildUI();
+  renderLog();
   initBuilder({
     state: () => state, persist, md, toast,
     banner: m => { banner = m; render(); },

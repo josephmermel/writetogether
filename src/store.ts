@@ -173,3 +173,41 @@ const tx = async <T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequ
 export const libList = async () => ((await tx<LibraryChat[]>('readonly', s => s.getAll())) ?? []).sort((a, b) => b.savedAt - a.savedAt);
 export const libPut = (c: LibraryChat) => tx('readwrite', s => s.put(c));
 export const libDelete = (id: string) => tx('readwrite', s => s.delete(id));
+
+// ---- Diagnostics log: one entry per image request, kept in this browser only (no image data, but prompts are included).
+
+export interface LogEntry {
+  t: string;                       // ISO time
+  kind: 'image' | 'portrait';
+  model: string;
+  aspect: string;
+  prompt: string;
+  refs: number;                    // reference images sent
+  ms: number;
+  result: 'ok' | 'blank' | 'flagged' | 'error';
+  http?: number;
+  error?: string;
+  cost?: number;
+  headers?: Record<string, string>;
+  image?: { w: number; h: number; mean: number; std: number; blank: boolean };
+  flags?: string;                  // e.g. Venice's blurred / content-violation headers
+}
+
+export async function logLoad(): Promise<LogEntry[]> {
+  try {
+    const db = await open();
+    return await new Promise<LogEntry[]>((res, rej) => {
+      const q = db.transaction('kv').objectStore('kv').get('log');
+      q.onsuccess = () => res((q.result as LogEntry[] | undefined) ?? []); q.onerror = () => rej(q.error);
+    });
+  } catch { return []; }
+}
+
+let logTimer: number | undefined;
+export function logSave(entries: LogEntry[]) {
+  clearTimeout(logTimer);
+  logTimer = window.setTimeout(async () => {
+    try { (await open()).transaction('kv', 'readwrite').objectStore('kv').put(entries, 'log'); }
+    catch (e) { console.warn('log save failed', e); }
+  }, 300);
+}

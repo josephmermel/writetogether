@@ -22,6 +22,30 @@ async function fail(res: Response, who = 'OpenRouter'): Promise<never> {
   throw new Error(`${who} ${res.status}${detail ? `: ${detail}` : ''}`);
 }
 
+/** What a provider actually answered, for the diagnostics log. */
+export interface CallMeta { status?: number; headers?: Record<string, string>; cost?: number; error?: string }
+
+/** Response headers worth keeping (drops generic transport noise). Venice and OpenRouter expose theirs to the browser. */
+function noteResponse(res: Response, meta?: CallMeta) {
+  if (!meta) return;
+  meta.status = res.status;
+  meta.headers = Object.fromEntries([...res.headers.entries()]
+    .filter(([k]) => !/^(date|server|connection|vary|cf-cache-status|alt-svc|strict-transport-security|content-length|access-control-.*|x-content-type-options|report-to|nel|content-encoding|transfer-encoding)$/i.test(k)));
+}
+
+/** Like fail(), but also records the provider's error text in `meta`. */
+async function failWith(res: Response, who: string, meta?: CallMeta, fallbackDetail = ''): Promise<never> {
+  let detail = '';
+  try {
+    const j = await res.json();
+    detail = j?.error?.message ?? (typeof j?.error === 'string' ? j.error : j?.message ?? '');
+  } catch { /* ignore */ }
+  detail ||= fallbackDetail;
+  const msg = `${who} ${res.status}${detail ? `: ${detail}` : ''}`;
+  if (meta) meta.error = msg;
+  throw new Error(msg);
+}
+
 export interface Keys { openrouter: string; venice: string }
 const VENICE = 'https://api.venice.ai/api/v1';
 
@@ -96,7 +120,7 @@ export async function completeChat(keys: Keys, model: string, messages: ChatMsg[
 
 /** Text-to-image via OpenRouter's /images endpoint. Returns a data: or http URL. */
 export async function generateImage(
-  key: string, model: string, prompt: string, aspect: string, refs: string[] = [],
+  key: string, model: string, prompt: string, aspect: string, refs: string[] = [], meta?: CallMeta,
 ): Promise<string> {
   const info = modelInfo(model);
   const prov = info?.prov;
@@ -110,10 +134,14 @@ export async function generateImage(
       ...(refs.length && { input_references: refs.map(url => ({ type: 'image_url', image_url: { url } })) }),
     }),
   });
-  if (!res.ok) return fail(res);
-  const item = (await res.json()).data?.[0];
+  noteResponse(res, meta);
+  if (!res.ok) return failWith(res, 'OpenRouter', meta);
+  const j = await res.json();
+  if (meta) meta.cost = j.usage?.cost;
+  const item = j.data?.[0];
   if (item?.b64_json) return `data:${item.media_type ?? 'image/png'};base64,${item.b64_json}`;
   if (item?.url) return item.url;
+  if (meta) meta.error = `No image in response: ${JSON.stringify(j).slice(0, 300)}`;
   throw new Error('No image returned (the model may have refused the prompt)');
 }
 
@@ -122,7 +150,7 @@ const VENICE_SIZES: Record<string, [number, number]> = {
 };
 
 /** Text-to-image via Venice's native endpoint. `safe_mode: false` asks for unblurred output (adult content is allowed for adults). */
-export async function generateVeniceImage(key: string, info: ImageModel, prompt: string, aspect: string): Promise<string> {
+export async function generateVeniceImage(key: string, info: ImageModel, prompt: string, aspect: string, meta?: CallMeta): Promise<string> {
   const [w, h] = VENICE_SIZES[aspect] ?? VENICE_SIZES['3:4'];
   const ratio = aspect === '4:3' ? '3:2' : aspect; // aspect-ratio models have no 4:3
   const res = await fetch(`${VENICE}/image/generate`, {
@@ -133,14 +161,15 @@ export async function generateVeniceImage(key: string, info: ImageModel, prompt:
       ...(info.sizing === 'ratio' ? { aspect_ratio: ratio } : { width: w, height: h }),
     }),
   });
-  if (!res.ok) {
-    let detail = '';
-    try { const j = await res.json(); detail = j?.error?.message ?? (typeof j?.error === 'string' ? j.error : j?.message ?? ''); } catch { /* ignore */ }
-    if (res.status === 402) detail ||= 'insufficient balance';
-    throw new Error(`Venice ${res.status}${detail ? `: ${detail}` : ''}`);
+  noteResponse(res, meta);
+  if (!res.ok) return failWith(res, 'Venice', meta, res.status === 402 ? 'insufficient balance' : '');
+  const j = await res.json();
+  const b64 = j.images?.[0];
+  if (!b64) {
+    if (meta) meta.error = `No image in response: ${JSON.stringify(j).slice(0, 300)}`;
+    throw new Error('Venice returned no image');
   }
-  const b64 = (await res.json()).images?.[0];
-  if (!b64) throw new Error('Venice returned no image');
+  if (meta) meta.cost = info.price; // Venice bills the listed per-image price
   return `data:image/jpeg;base64,${b64}`;
 }
 
