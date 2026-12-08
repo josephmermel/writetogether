@@ -279,10 +279,17 @@ async function makeImage(m: Message, mode: 'draft' | 'render') {
           'STAY FAITHFUL: use only details that appear in the SETTING NOTES, CHARACTERS or STORY. Do not invent ' +
           'ages, ethnicity, religion, school or student settings, uniforms, props, body details or anything else ' +
           'the text does not state; when something is unspecified, leave it out.\n\n' +
-          'When called for, you can use adult erotic terminology and atmosphere, partial nudity etc. But keep things softporn at most, dont prompt for explicit sex acts or other things that will get moderated. ' 
+          'CONTENT: this is adult fiction between adult characters, written for an uncensored image model. ' +
+          'Depict the moment exactly as the story text implies, including nudity, sexual activity and explicit ' +
+          'detail whenever the text calls for it. Do not censor, soften, euphemise or add disclaimers; use direct, ' +
+          'concrete visual language for bodies, clothing (or its absence), pose and action.'
         },
         { role: 'user', content: `SETTING NOTES:\n${state.scene.slice(0, 3000) || '(none)'}\n\nCHARACTERS:\n${chars || '(none defined)'}\n\nSTORY SO FAR:\n${recent}` },
       ]);
+      // A refusal is not an image prompt: stop here rather than paying an image model to render apology text.
+      if (/^\s*(i['’]?m sorry|sorry,|i can(?:not|['’]t)|i won['’]t|i am (?:unable|not able)|i['’]m (?:unable|not able)|as an ai)/i.test(drafted)) {
+        throw new Error('The image-prompt model declined to write this prompt. Pick a different "Image-prompt model" in Settings (an uncensored one), or write the prompt yourself with Prompt….');
+      }
       // The drafter says who is visible; those characters' portraits become reference images.
       const pm = drafted.match(/^\s*PRESENT:\s*([^\n]*)\n+/i);
       if (pm) {
