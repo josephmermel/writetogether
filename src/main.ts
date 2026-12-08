@@ -2,7 +2,7 @@ import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import './style.css';
 import { streamChat, completeChat, generateImage, generateVeniceImage, loadReasoningInfo, reasoningFor, keyProblem, type ChatMsg, type Thinking } from './api';
-import { IMAGE_MODELS, TEXT_MODELS, modelLabel, modelInfo } from './models';
+import { IMAGE_MODELS, TEXT_MODELS, modelLabel, textLabel, modelInfo } from './models';
 import { downscale, makeAvatar } from './images';
 import { saveTextFile, openTextFile } from './files';
 import { initBuilder, renderBuilder, archiveCurrent } from './builder';
@@ -839,7 +839,7 @@ function buildUI() {
   bind('portraitStyle', () => s.portraitStyle, v => s.portraitStyle = v as typeof s.portraitStyle);
   bind('apiKey', () => s.apiKey, v => s.apiKey = v.trim());
   bind('veniceKey', () => s.veniceKey, v => s.veniceKey = v.trim());
-  const textOpts = TEXT_MODELS.map(m => ({ value: m.id, label: m.label }));
+  const textOpts = TEXT_MODELS.map(m => ({ value: m.id, label: textLabel(m) }));
   pickers.chatModel = modelPicker('chatModel', textOpts, () => s.chatModel, v => s.chatModel = v);
   pickers.promptModel = modelPicker('promptModel', [{ value: '', label: 'Same as chat model' }, ...textOpts],
     () => s.promptModel, v => s.promptModel = v);
@@ -965,7 +965,7 @@ load().then(s => {
     openSidebar: () => { state.settings.sidebar = true; render(); },
   });
   pickers.builderModel = modelPicker('b-model', [{ value: '', label: 'Builder model: same as chat model' },
-    ...TEXT_MODELS.map(m => ({ value: m.id, label: m.label }))], () => state.settings.builderModel, v => state.settings.builderModel = v);
+    ...TEXT_MODELS.map(m => ({ value: m.id, label: textLabel(m) }))], () => state.settings.builderModel, v => state.settings.builderModel = v);
   render();
   void loadReasoningInfo().then(updateThinkingUI);
 });
