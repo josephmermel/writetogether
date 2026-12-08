@@ -1,6 +1,6 @@
 // Builder page: study saved/imported chats, then ask a model for new situations, character descriptions
 // and short "memories" that can be dropped into the scene, the system instructions or the memories box.
-import { streamChat } from './api';
+import { streamChat, keyProblem } from './api';
 import { openTextFiles, type PickedFile } from './files';
 import { libDelete, libList, libPut, parseChatFile, toLibrary, type LibraryChat, type State } from './store';
 
@@ -209,7 +209,10 @@ function addTo(target: string, t: string) {
 
 async function run() {
   const st = ctx.state();
-  if (!st.settings.apiKey) { ctx.banner('Add your OpenRouter API key in Settings first.'); ctx.openSidebar(); return; }
+  const keys = { openrouter: st.settings.apiKey, venice: st.settings.veniceKey };
+  const bm = st.settings.builderModel || st.settings.chatModel;
+  const kp = keyProblem(bm, keys);
+  if (kp) { ctx.banner(kp); ctx.openSidebar(); return; }
   const th = st.builder.thread;
   busy = true;
   abort = new AbortController();
@@ -218,7 +221,7 @@ async function run() {
   const idx = th.length - 1;
   try {
     const msgs = [{ role: 'system' as const, content: systemMessage() }, ...th.slice(0, idx).map(m => ({ role: m.role, content: m.content }))];
-    await streamChat(st.settings.apiKey, st.settings.builderModel || st.settings.chatModel, msgs, (_d, full) => {
+    await streamChat(keys, bm, msgs, (_d, full) => {
       th[idx].content = full;
       const el = document.querySelector(`#b-thread .bmsg[data-i="${idx}"] .body`);
       if (el) { el.innerHTML = ctx.md(full); const box = $('#b-thread'); box.scrollTop = box.scrollHeight; }

@@ -1,7 +1,7 @@
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import './style.css';
-import { streamChat, completeChat, generateImage, generateVeniceImage, loadReasoningInfo, reasoningFor, type ChatMsg, type Thinking } from './api';
+import { streamChat, completeChat, generateImage, generateVeniceImage, loadReasoningInfo, reasoningFor, keyProblem, type ChatMsg, type Thinking } from './api';
 import { IMAGE_MODELS, TEXT_MODELS, modelLabel, modelInfo } from './models';
 import { downscale, makeAvatar } from './images';
 import { saveTextFile, openTextFile } from './files';
@@ -38,6 +38,7 @@ const imageBusy = new Map<string, string>(); // message id -> status text
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const persist = () => save(state);
+const keys = () => ({ openrouter: state.settings.apiKey, venice: state.settings.veniceKey });
 
 const WHO: Who[] = ['you', 'them'];
 const castName = (w: Who) => state.cast[w].name.trim() || (w === 'you' ? 'Character A' : 'Character B');
@@ -68,8 +69,9 @@ function switchVariant(m: Message, idx: number) {
 }
 
 async function generate(target?: Message) {
-  const { apiKey, chatModel } = state.settings;
-  if (!apiKey) { banner = 'Add your OpenRouter API key in Settings first.'; state.settings.sidebar = true; return render(); }
+  const { chatModel } = state.settings;
+  const kp = keyProblem(chatModel, keys());
+  if (kp) { banner = kp; state.settings.sidebar = true; return render(); }
   banner = '';
   pageIdx = null;
   let msg: Message;
@@ -95,7 +97,7 @@ async function generate(target?: Message) {
   await loadReasoningInfo();
   const reasoning = reasoningFor(chatModel, state.settings.thinking).param;
   try {
-    await streamChat(apiKey, chatModel, toChat(history), (_d, full) => {
+    await streamChat(keys(), chatModel, toChat(history), (_d, full) => {
       msg.variants[variantIdx] = full;
       const el = body();
       if (el) { el.innerHTML = md(full); scrollIfNear(); }
@@ -171,7 +173,6 @@ function renderWith(model: string, prompt: string, refs: string[] = []): Promise
 /** mode 'draft': LLM drafts a fresh prompt, then renders it. 'render': render the (possibly edited) prompt as-is. */
 async function makeImage(m: Message, mode: 'draft' | 'render') {
   const s = state.settings;
-  if (!s.apiKey) { banner = 'Add your OpenRouter API key in Settings first.'; state.settings.sidebar = true; return render(); }
   const problem = imageKeyProblem(m.image?.model ?? s.imageModel);
   if (problem) { banner = problem; state.settings.sidebar = true; return render(); }
   banner = '';
@@ -179,6 +180,8 @@ async function makeImage(m: Message, mode: 'draft' | 'render') {
   im.error = undefined;
   try {
     if (mode === 'draft' || !im.prompt.trim()) {
+      const draftProblem = keyProblem(s.promptModel || s.chatModel, keys());
+      if (draftProblem) throw new Error(draftProblem);
       imageBusy.set(m.id, 'Drafting image prompt…'); render();
       const idx = state.messages.indexOf(m);
       const chars = WHO.filter(w => state.cast[w].name.trim() || state.cast[w].description.trim())
@@ -186,7 +189,7 @@ async function makeImage(m: Message, mode: 'draft' | 'render') {
           (state.cast[w].description.trim() ? ` — ${state.cast[w].description.trim()}` : '')).join('\n');
       const recent = state.messages.slice(0, idx + 1).filter(x => !x.ooc).slice(-6)
         .map(x => `${x.role === 'user' ? 'USER' : 'NARRATOR'}: ${text(x).replace(OOC_RE, '')}`).join('\n\n');
-      const drafted = await completeChat(s.apiKey, s.promptModel || s.chatModel, [
+      const drafted = await completeChat(keys(), s.promptModel || s.chatModel, [
         { role: 'system', content:
           'You write prompts for a text-to-image model. Given a roleplay setting and the latest part of the story, ' +
           'write ONE vivid, concrete image prompt (max 90 words) depicting the final moment: subjects with physical ' +
@@ -637,7 +640,6 @@ async function setPortrait(who: Who, src: string) {
 
 async function makePortrait(who: Who) {
   const s = state.settings, c = state.cast[who];
-  if (!s.apiKey) { banner = 'Add your OpenRouter API key in Settings first.'; state.settings.sidebar = true; return render(); }
   if (!c.description.trim()) { banner = 'Describe the character first (age, build, hair, clothing…).'; return render(); }
   const problem = imageKeyProblem(s.imageModel);
   if (problem) { banner = problem; state.settings.sidebar = true; return render(); }
@@ -764,9 +766,9 @@ function buildUI() {
       <textarea id="systemPrompt" rows="6"></textarea>
       <label>Memories <small>(short background facts, saved with settings)</small></label>
       <textarea id="memories" rows="4" placeholder="e.g. Dan hates being rushed. Leo teases when nervous. They met at the gym."></textarea>
-      <label>OpenRouter API key</label>
+      <label>OpenRouter API key <small>(for OpenRouter models)</small></label>
       <input id="apiKey" type="password" autocomplete="off" placeholder="sk-or-…" />
-      <label>Venice API key <small>(optional; for the Venice image models)</small></label>
+      <label>Venice API key <small>(for Venice text and image models)</small></label>
       <input id="veniceKey" type="password" autocomplete="off" placeholder="Venice key…" />
       <label>Chat model</label>
       <div id="chatModel" class="picker"></div>
@@ -844,7 +846,7 @@ function buildUI() {
   pickers.imageModel = modelPicker('imageModel', IMAGE_MODELS.map(m => ({ value: m.id, label: modelLabel(m) })),
     () => s.imageModel, v => s.imageModel = v);
   bind('aspect', () => s.aspect, v => s.aspect = v);
-  if (!s.apiKey) ($('#settings') as HTMLDetailsElement).open = true;
+  if (!s.apiKey && !s.veniceKey) ($('#settings') as HTMLDetailsElement).open = true;
 
   $('#chat').addEventListener('click', onChatClick);
   $('#pager').addEventListener('click', onChatClick);

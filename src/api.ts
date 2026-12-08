@@ -13,23 +13,49 @@ function headers(key: string) {
   };
 }
 
-async function fail(res: Response): Promise<never> {
+async function fail(res: Response, who = 'OpenRouter'): Promise<never> {
   let detail = '';
-  try { detail = (await res.json())?.error?.message ?? ''; } catch { /* ignore */ }
-  throw new Error(`OpenRouter ${res.status}${detail ? `: ${detail}` : ''}`);
+  try {
+    const j = await res.json();
+    detail = j?.error?.message ?? (typeof j?.error === 'string' ? j.error : j?.message ?? '');
+  } catch { /* ignore */ }
+  throw new Error(`${who} ${res.status}${detail ? `: ${detail}` : ''}`);
 }
+
+export interface Keys { openrouter: string; venice: string }
+const VENICE = 'https://api.venice.ai/api/v1';
+
+/** Text models are routed by id: "venice:<model>" goes to Venice, anything else to OpenRouter. */
+function route(model: string, keys: Keys) {
+  return model.startsWith('venice:')
+    ? { base: VENICE, key: keys.venice, slug: model.slice(7), venice: true, who: 'Venice' }
+    : { base: BASE, key: keys.openrouter, slug: model, venice: false, who: 'OpenRouter' };
+}
+
+/** A user-facing message if the key needed for this text model is missing, else null. */
+export function keyProblem(model: string, keys: Keys): string | null {
+  const r = route(model, keys);
+  return r.key ? null : `Add your ${r.who} API key in Settings first.`;
+}
+
+// Venice-specific request fields: don't inject Venice's own system prompt (the app sends its own), and never show <think> text.
+const veniceParams = { include_venice_system_prompt: false, strip_thinking_response: true };
 
 /** Streams a chat completion, calling onToken with each text delta. Returns full text. */
 export async function streamChat(
-  key: string, model: string, messages: ChatMsg[],
+  keys: Keys, model: string, messages: ChatMsg[],
   onToken: (delta: string, full: string) => void, signal: AbortSignal,
   reasoning?: Record<string, unknown>,
 ): Promise<string> {
-  const res = await fetch(`${BASE}/chat/completions`, {
-    method: 'POST', headers: headers(key), signal,
-    body: JSON.stringify({ model, messages, stream: true, ...(reasoning && { reasoning }) }),
+  const r = route(model, keys);
+  const res = await fetch(`${r.base}/chat/completions`, {
+    method: 'POST', headers: headers(r.key), signal,
+    body: JSON.stringify({
+      model: r.slug, messages, stream: true, ...(reasoning && { reasoning }),
+      ...(r.venice && { venice_parameters: veniceParams }),
+    }),
   });
-  if (!res.ok) return fail(res);
+  if (!res.ok) return fail(res, r.who);
   const reader = res.body!.getReader();
   const dec = new TextDecoder();
   let buf = '', full = '';
@@ -55,12 +81,13 @@ export async function streamChat(
   return full;
 }
 
-export async function completeChat(key: string, model: string, messages: ChatMsg[]): Promise<string> {
-  const res = await fetch(`${BASE}/chat/completions`, {
-    method: 'POST', headers: headers(key),
-    body: JSON.stringify({ model, messages }),
+export async function completeChat(keys: Keys, model: string, messages: ChatMsg[]): Promise<string> {
+  const r = route(model, keys);
+  const res = await fetch(`${r.base}/chat/completions`, {
+    method: 'POST', headers: headers(r.key),
+    body: JSON.stringify({ model: r.slug, messages, ...(r.venice && { venice_parameters: veniceParams }) }),
   });
-  if (!res.ok) return fail(res);
+  if (!res.ok) return fail(res, r.who);
   const j = await res.json();
   const text = j.choices?.[0]?.message?.content;
   if (!text) throw new Error('Model returned no content');
@@ -90,7 +117,6 @@ export async function generateImage(
   throw new Error('No image returned (the model may have refused the prompt)');
 }
 
-const VENICE = 'https://api.venice.ai/api/v1';
 const VENICE_SIZES: Record<string, [number, number]> = {
   '1:1': [1024, 1024], '3:4': [768, 1024], '4:3': [1024, 768], '9:16': [768, 1344], '16:9': [1344, 768],
 };
@@ -125,21 +151,36 @@ export async function generateVeniceImage(key: string, info: ImageModel, prompt:
 export type Thinking = 'default' | 'off' | 'low' | 'high' | 'max';
 interface ReasoningInfo { mandatory?: boolean; default_enabled?: boolean; default_effort?: string; supported_efforts?: string[] }
 let reasoningInfo: Map<string, ReasoningInfo> | null = null;
+interface VeniceThinking { reasons: boolean; options: string[]; def?: string }
+let veniceInfo: Map<string, VeniceThinking> | null = null;
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
-/** Fetches model capabilities once (public endpoint). Failure is harmless: requests then use best-effort values. */
+/** Fetches model capabilities once (public endpoints). Failure is harmless: requests then use best-effort values. */
 export async function loadReasoningInfo(): Promise<void> {
-  if (reasoningInfo) return;
-  try {
-    const res = await fetch(`${BASE}/models`);
-    if (!res.ok) return;
-    const data = (await res.json()).data as { id: string; reasoning?: ReasoningInfo }[];
-    reasoningInfo = new Map(data.filter(m => m.reasoning).map(m => [m.id, m.reasoning!]));
-  } catch { /* offline or blocked: ignore */ }
+  await Promise.allSettled([
+    reasoningInfo ? null : fetch(`${BASE}/models`).then(async res => {
+      if (!res.ok) return;
+      const data = (await res.json()).data as { id: string; reasoning?: ReasoningInfo }[];
+      reasoningInfo = new Map(data.filter(m => m.reasoning).map(m => [m.id, m.reasoning!]));
+    }),
+    veniceInfo ? null : fetch(`${VENICE}/models?type=text`).then(async res => {
+      if (!res.ok) return;
+      const data = (await res.json()).data as { id: string; model_spec?: { capabilities?: Record<string, unknown> } }[];
+      veniceInfo = new Map(data.map(m => {
+        const c = m.model_spec?.capabilities ?? {};
+        return [m.id, {
+          reasons: !!c.supportsReasoning,
+          options: (c.reasoningEffortOptions as string[] | undefined) ?? [],
+          def: c.defaultReasoningEffort as string | undefined,
+        }];
+      }));
+    }),
+  ]);
 }
 
 /** The `reasoning` request value for the user's setting on this model, plus a plain-language note. */
 export function reasoningFor(model: string, setting: Thinking): { param?: Record<string, unknown>; note: string } {
+  if (model.startsWith('venice:')) return veniceReasoning(model.slice(7), setting);
   if (setting === 'default') return { note: describeDefault(model) };
   const info = reasoningInfo?.get(model);
   const want = setting === 'off' ? 'none' : setting;
@@ -155,6 +196,22 @@ export function reasoningFor(model: string, setting: Thinking): { param?: Record
   }
   const use = nearest(want);
   return { param: { effort: use }, note: use === want ? `Thinking ${use}.` : `This model has no "${want}" level; using "${use}".` };
+}
+
+function veniceReasoning(slug: string, setting: Thinking): { param?: Record<string, unknown>; note: string } {
+  const v = veniceInfo?.get(slug);
+  if (setting === 'default') {
+    if (!v) return { note: "Uses the model's own default." };
+    return { note: v.reasons ? `Model default: thinks${v.def ? ` (${v.def})` : ''}.` : 'This model does not think.' };
+  }
+  if (v && !v.reasons) return { note: 'This model does not think, so this setting has no effect.' };
+  if (setting === 'off') {
+    return { param: { enabled: false }, note: 'Thinking off (some models cannot switch it off and will keep thinking).' };
+  }
+  const opts = (v?.options ?? []).filter(e => e !== 'none');
+  if (!opts.length) return { note: 'This model has no thinking levels; using its default.' };
+  const use = opts.reduce((a, b) => (Math.abs(EFFORTS.indexOf(b) - EFFORTS.indexOf(setting)) < Math.abs(EFFORTS.indexOf(a) - EFFORTS.indexOf(setting)) ? b : a));
+  return { param: { effort: use }, note: use === setting ? `Thinking ${use}.` : `This model has no "${setting}" level; using "${use}".` };
 }
 
 function describeDefault(model: string): string {

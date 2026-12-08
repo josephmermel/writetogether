@@ -56,13 +56,23 @@ export const modelLabel = (m: ImageModel) => `${m.label} — $${+m.price.toFixed
 export interface TextModel { id: string; label: string }
 
 export const TEXT_MODELS: TextModel[] = [
-  // Prices are OpenRouter list prices per 1M tokens (input / output), December 2026.
+  // OpenRouter prices are list prices per 1M tokens (input / output), December 2026.
   { id: 'z-ai/glm-5.3-flash', label: 'GLM 5.3 Flash — $0.04 / $0.078 (always thinks)' },
   { id: '~deepseek/deepseek-flash-latest', label: 'DeepSeek Flash (latest) — $0.02 / $0.20' },
   { id: 'qwen/qwen4-35b-a3b', label: 'Qwen4 35B-A3B (new) — $0.06 / $0.36' },
   { id: 'qwen/qwen4-35b-a3b:tee', label: 'Qwen4 35B-A3B TEE (new) — $0.039 / $0.29' },
   { id: 'thinkingmachines/inkling-2-mini', label: 'Inkling 2 Mini (new) — $0.06 / $0.24' },
   { id: 'thinkingmachines/inkling-2-mini:tee', label: 'Inkling 2 Mini TEE (new) — $0.024 / $0.097' },
+  // Venice (needs a Venice key; ids start "venice:"). Models marked "private" by Venice; prices per 1M tokens.
+  { id: 'venice:qwen-4-35b-a3b', label: 'Qwen4 35B-A3B (Venice, beta) — $0.04 / $0.30' },
+  { id: 'venice:deepseek-v4-flash', label: 'DeepSeek V4 Flash (Venice) — $0.138 / $0.275' },
+  { id: 'venice:deepseek-v4-1-flash-1017', label: 'DeepSeek V4.1 Flash 1017 (Venice) — $0.30 / $1.20' },
+  { id: 'venice:deepseek-v4-1-flash-1017-uncensored', label: 'DeepSeek V4.1 Flash Uncensored (Venice) — $0.33 / $1.32' },
+  { id: 'venice:z-ai-glm-5-3-flash', label: 'GLM 5.3 Flash (Venice) — $0.15 / $0.50' },
+  { id: 'venice:glm-5-3-flash-uncensored', label: 'GLM 5.3 Flash Uncensored (Venice) — $0.165 / $0.55' },
+  { id: 'venice:inkling-2-mini', label: 'Inkling 2 Mini (Venice) — $0.12 / $0.50' },
+  { id: 'venice:venice-uncensored-1-2', label: 'Venice Uncensored 1.2 — $0.20 / $0.90' },
+  { id: 'venice:venice-uncensored-role-play', label: 'Venice Role Play Uncensored — $0.50 / $2.00 (4K reply cap)' },
 ];
 
 // Defaults for new installs. Saved settings in the browser take precedence.
