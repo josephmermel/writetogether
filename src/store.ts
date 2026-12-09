@@ -29,6 +29,7 @@ export interface Settings {
   thinking: 'default' | 'off' | 'low' | 'high' | 'max'; // reasoning level for roleplay replies
   portraitStyle: 'photo' | 'illustration' | 'anime' | 'sketch' | 'cartoon'; // look of generated character portraits
   memories: string;         // short background facts, sent to the model with the system instructions
+  imageStyle: string;       // look-and-mood guide sent to the image-prompt writer (editable in Settings)
   builderModel: string;     // model for the Builder page ('' = chat model)
   sidebar: boolean;         // setup sidebar (scene, characters, settings) shown
 }
@@ -55,6 +56,19 @@ export const DEFAULT_SYSTEM_PROMPT =
   '[OOC: ...] are out-of-character instructions from the user to you: follow them, and if you need to answer ' +
   'them directly, do so briefly in the same [OOC: ...] format, separate from the story.';
 
+/** Default look-and-mood guide for image prompts. Editable in Settings; saved with the settings file. */
+export const DEFAULT_IMAGE_STYLE =
+  'Make every image alluring, sensual and beautiful to look at. Cast the characters as attractive adults in their ' +
+  'prime, with a confident, desirable presence: good-looking faces, defined features, fit or flattering bodies that ' +
+  'suit each character, glowing healthy skin and styled hair. Build erotic atmosphere: intimate body language, ' +
+  'charged eye contact, parted lips, flushed skin, a light sheen of sweat or oil where it fits, visible tension ' +
+  'between the people, and clothing that clings, slips or is half undone when the story implies it. Use flattering ' +
+  'cinematic lighting (warm low-key light, rim light, candlelight, soft window light or neon glow), shallow depth ' +
+  'of field, intimate medium or close framing from flattering angles, rich colour grading, and a clean, tasteful ' +
+  'setting with a few evocative props. Photorealistic, highly detailed, natural skin texture, professional ' +
+  'erotic-photography quality. Avoid harsh or clinical lighting, cluttered or ugly backgrounds, awkward poses, ' +
+  'distorted anatomy and unflattering camera angles.';
+
 export const defaults: State = {
   scene: '',
   cast: { you: { name: '', description: '' }, them: { name: '', description: '' } },
@@ -75,6 +89,7 @@ export const defaults: State = {
     thinking: 'default',
     portraitStyle: 'photo',
     memories: '',
+    imageStyle: DEFAULT_IMAGE_STYLE,
     builderModel: '',
   },
 };

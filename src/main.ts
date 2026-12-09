@@ -6,7 +6,7 @@ import { IMAGE_MODELS, TEXT_MODELS, modelLabel, textLabel, modelInfo } from './m
 import { downscale, makeAvatar, analyzeImage } from './images';
 import { saveTextFile, openTextFile } from './files';
 import { initBuilder, renderBuilder, archiveCurrent } from './builder';
-import { load, save, logLoad, logSave, uid, text, defaults, type Message, type State, type Who, type LogEntry } from './store';
+import { load, save, logLoad, logSave, uid, text, defaults, DEFAULT_IMAGE_STYLE, type Message, type State, type Who, type LogEntry } from './store';
 
 marked.setOptions({ breaks: true, gfm: true });
 
@@ -260,7 +260,7 @@ async function makeImage(m: Message, mode: 'draft' | 'render') {
       const drafted = await completeChat(keys(), s.promptModel || s.chatModel, [
         { role: 'system', content:
           'You write prompts for a text-to-image model. Given a roleplay setting and the latest part of the story, ' +
-          'write ONE vivid, concrete image prompt (max 90 words) depicting the final moment: subjects with physical ' +
+          'write ONE vivid, concrete image prompt (max 130 words) depicting the final moment: subjects with physical ' +
           'appearance and clothing, pose, expression, setting, lighting, camera angle, art style. Keep character ' +
           'appearance consistent with the setting notes. No dialogue, no names without visual description, no ' +
           'commentary. Output only the prompt.\n\n' +
@@ -282,7 +282,12 @@ async function makeImage(m: Message, mode: 'draft' | 'render') {
           'CONTENT: this is adult fiction between adult characters, written for an uncensored image model. ' +
           'Depict the moment exactly as the story text implies, including nudity, sexual activity and explicit ' +
           'detail whenever the text calls for it. Do not censor, soften, euphemise or add disclaimers; use direct, ' +
-          'concrete visual language for bodies, clothing (or its absence), pose and action.'
+          'concrete visual language for bodies, clothing (or its absence), pose and action.' +
+          (state.settings.imageStyle.trim()
+            ? '\n\nSTYLE GUIDE: use this to shape the look, lighting, mood and attractiveness of the image. Where the ' +
+              'text leaves something unspecified, follow the guide; never contradict the story or the characters\' ' +
+              'stated details, and every character must still read clearly as an adult.\n' + state.settings.imageStyle.trim()
+            : ''),
         },
         { role: 'user', content: `SETTING NOTES:\n${state.scene.slice(0, 3000) || '(none)'}\n\nCHARACTERS:\n${chars || '(none defined)'}\n\nSTORY SO FAR:\n${recent}` },
       ]);
@@ -869,6 +874,9 @@ function buildUI() {
       <div id="imageModel" class="picker"></div>
       <label>Image aspect ratio</label>
       <select id="aspect"><option>1:1</option><option>3:4</option><option>4:3</option><option>16:9</option><option>9:16</option></select>
+      <label>Image style guide <small>(look and mood; sent to the image-prompt writer, saved with settings)</small></label>
+      <textarea id="imageStyle" rows="7"></textarea>
+      <div class="side-actions"><button id="styleReset" title="Restore the default style guide">Reset style</button></div>
       <p class="hint">Your keys are stored only in this browser and sent only to the matching service (openrouter.ai or venice.ai).</p>
       <div class="side-actions">
         <button id="saveSettings" title="Save API key, models and system instructions to a file">Save settings…</button>
@@ -933,6 +941,10 @@ function buildUI() {
   syncCastInputs();
   bind('systemPrompt', () => s.systemPrompt, v => s.systemPrompt = v);
   bind('memories', () => s.memories, v => s.memories = v);
+  bind('imageStyle', () => s.imageStyle, v => s.imageStyle = v);
+  $('#styleReset').addEventListener('click', () => {
+    s.imageStyle = DEFAULT_IMAGE_STYLE; $<HTMLTextAreaElement>('#imageStyle').value = s.imageStyle; persist();
+  });
   bind('portraitStyle', () => s.portraitStyle, v => s.portraitStyle = v as typeof s.portraitStyle);
   bind('apiKey', () => s.apiKey, v => s.apiKey = v.trim());
   bind('veniceKey', () => s.veniceKey, v => s.veniceKey = v.trim());
@@ -1043,6 +1055,7 @@ function buildUI() {
       }
       $<HTMLTextAreaElement>('#systemPrompt').value = state.settings.systemPrompt;
       $<HTMLTextAreaElement>('#memories').value = state.settings.memories;
+      $<HTMLTextAreaElement>('#imageStyle').value = state.settings.imageStyle;
       $<HTMLInputElement>('#apiKey').value = state.settings.apiKey;
       $<HTMLInputElement>('#veniceKey').value = state.settings.veniceKey;
       $<HTMLSelectElement>('#aspect').value = state.settings.aspect;
