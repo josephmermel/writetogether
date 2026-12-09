@@ -756,7 +756,8 @@ function uploadPortrait(who: Who) {
 /** Build one character editor (name, appearance, portrait). Static DOM; refreshCast() updates the dynamic parts. */
 function buildCast(who: Who) {
   const root = $(`#cast-${who}`);
-  const c = state.cast[who];
+  // NOTE: always read state.cast[who] when an event fires. "New chat" and "Import chat" replace state.cast with new
+  // objects, so a reference captured here would go stale and silently swallow edits.
   root.className = 'char';
   root.innerHTML = `<div class="char-title">${who === 'you' ? 'Your character' : "Narrator's character"}</div>
     <input class="cname" placeholder="Name" />
@@ -767,12 +768,15 @@ function buildCast(who: Who) {
     </div>`;
   const name = root.querySelector('.cname') as HTMLInputElement;
   const desc = root.querySelector('.cdesc') as HTMLTextAreaElement;
-  name.addEventListener('input', () => { c.name = name.value; persist(); });
+  name.addEventListener('input', () => { state.cast[who].name = name.value; persist(); });
   name.addEventListener('change', render); // refresh names shown in the story
-  desc.addEventListener('input', () => { c.description = desc.value; persist(); });
+  desc.addEventListener('input', () => { state.cast[who].description = desc.value; persist(); });
   root.querySelector('.cgen')!.addEventListener('click', () => void makePortrait(who));
   root.querySelector('.cup')!.addEventListener('click', () => uploadPortrait(who));
-  root.querySelector('.crm')!.addEventListener('click', () => { delete c.image; delete c.avatar; persist(); render(); });
+  root.querySelector('.crm')!.addEventListener('click', () => {
+    const c = state.cast[who];
+    delete c.image; delete c.avatar; persist(); render();
+  });
 }
 
 function syncCastInputs() {
